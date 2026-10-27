@@ -12,6 +12,9 @@
 
 - `cargo test`: 11 tests passing (2026-10-27).
 - `cargo clippy --all-targets -- -D warnings`: clean.
+- `cargo fmt --check` and `cargo build --release --locked`: successful.
+- Live PTY smoke test at 100×30: receiver/file panels rendered, `a` added a
+  second file, and `q` exited successfully with alternate screen/raw mode restored.
 - `nby --discover 3`: started and exited successfully; no receiver advertised
   in this sandbox during the observation.
 
