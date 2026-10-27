@@ -1,0 +1,27 @@
+# Progress and remaining verification
+
+## Implemented
+
+- Independent protocol implementation and research references.
+- Ratatui sender with file queue and receiver discovery.
+- Encrypted LAN transfers and two-sided consent.
+- Unit, independent crypto fixture, and loopback transfer tests.
+- Host-network and Android receive-mode setup instructions.
+
+## Verified locally
+
+- `cargo test`: 11 tests passing (2026-10-27).
+- `cargo clippy --all-targets -- -D warnings`: clean.
+- `nby --discover 3`: started and exited successfully; no receiver advertised
+  in this sandbox during the observation.
+
+## Remaining
+
+The goal is still active. Run an actual Android transfer, verify the PIN and
+received bytes, and fix any compatibility differences found. No Android device
+or ADB connection is available in the current sandbox. Device information was
+requested while implementation continued. LAN reachability from this sandbox
+has not been established; the README explains running on the host.
+
+Public protocol support is limited to the Wi-Fi LAN sender. Broader radio and
+Google-account features are not claimed. See README for the exact limitations.

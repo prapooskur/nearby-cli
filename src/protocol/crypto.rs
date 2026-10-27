@@ -259,6 +259,20 @@ impl Direction {
 mod tests {
     use super::*;
     #[test]
+    fn matches_independent_python_openssl_fixture() {
+        let lines: Vec<_> = include_str!("../../tests/fixtures/secure_message.txt")
+            .lines()
+            .collect();
+        let ecdh: Vec<u8> = (1..=32).collect();
+        let mut keys = SessionKeys::derive(&ecdh, b"client-init-test", b"server-init-test");
+        assert_eq!(keys.pin, lines[0]);
+        assert_eq!(
+            keys.client.open(&hex::decode(lines[2]).unwrap()).unwrap(),
+            hex::decode(lines[1]).unwrap()
+        );
+        assert!(keys.server.open(&hex::decode(lines[2]).unwrap()).is_err());
+    }
+    #[test]
     fn authenticated_channel_rejects_tampering_and_replay() {
         let mut sender = Direction::new(&[42; 32]);
         let mut receiver = Direction::new(&[42; 32]);

@@ -342,7 +342,7 @@ struct Channel {
     reader: tokio::task::JoinHandle<()>,
     assembler: Assembler,
     shares: VecDeque<ShareV1>,
-    last_sent: Instant,
+    last_keep_alive: Instant,
     last_received: Instant,
 }
 impl Drop for Channel {
@@ -375,13 +375,12 @@ impl Channel {
             reader,
             assembler: Assembler::default(),
             shares: VecDeque::new(),
-            last_sent: Instant::now(),
+            last_keep_alive: Instant::now(),
             last_received: Instant::now(),
         }
     }
     async fn send(&mut self, frame: OfflineV1) -> Result<()> {
         write_packet(&mut self.writer, &self.send_key.seal(&offline(frame))?).await?;
-        self.last_sent = Instant::now();
         Ok(())
     }
     async fn share(&mut self, v1: ShareV1) -> Result<()> {
@@ -465,13 +464,14 @@ impl Channel {
             self.last_received.elapsed() < Duration::from_secs(30),
             "Phone stopped responding"
         );
-        if self.last_sent.elapsed() >= Duration::from_secs(8) {
+        if self.last_keep_alive.elapsed() >= Duration::from_secs(8) {
             self.send(OfflineV1 {
                 kind: 5,
                 keep_alive: Some(KeepAlive::default()),
                 ..Default::default()
             })
             .await?;
+            self.last_keep_alive = Instant::now();
         }
         Ok(())
     }

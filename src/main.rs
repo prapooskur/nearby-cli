@@ -316,87 +316,83 @@ async fn main() -> Result<()> {
                 app.transfer(event);
             }
             terminal.draw(|f| draw(f, &app))?;
-            if event::poll(Duration::from_millis(30))? {
-                if let Event::Key(key) = event::read()? {
-                    if key.kind != KeyEventKind::Press {
-                        continue;
-                    }
-                    if key.code == KeyCode::Char('c')
-                        && key.modifiers.contains(KeyModifiers::CONTROL)
-                    {
-                        break;
-                    }
-                    if let Some(input) = app.input.as_mut() {
-                        match key.code {
-                            KeyCode::Esc => app.input = None,
-                            KeyCode::Enter => {
-                                let path = PathBuf::from(input.as_str());
-                                if path.is_file() {
-                                    app.paths.push(path);
-                                    app.input = None;
-                                } else {
-                                    app.note("Path must name a readable regular file".into());
-                                }
-                            }
-                            KeyCode::Backspace => {
-                                input.pop();
-                            }
-                            KeyCode::Char(c) if !c.is_control() => {
-                                if input.len() < 4096 {
-                                    input.push(c);
-                                }
-                            }
-                            _ => {}
-                        }
-                        continue;
-                    }
+            if event::poll(Duration::from_millis(30))?
+                && let Event::Key(key) = event::read()?
+            {
+                if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    break;
+                }
+                if let Some(input) = app.input.as_mut() {
                     match key.code {
-                        KeyCode::Char('q') => break,
-                        KeyCode::Char('a') if !app.active => app.input = Some(String::new()),
-                        KeyCode::Char('d') if !app.active => {
-                            app.paths.pop();
-                        }
-                        KeyCode::Down | KeyCode::Char('j') => {
-                            if !app.devices.is_empty() {
-                                app.selected = (app.selected + 1) % app.devices.len();
+                        KeyCode::Esc => app.input = None,
+                        KeyCode::Enter => {
+                            let path = PathBuf::from(input.as_str());
+                            if path.is_file() {
+                                app.paths.push(path);
+                                app.input = None;
+                            } else {
+                                app.note("Path must name a readable regular file".into());
                             }
                         }
-                        KeyCode::Up | KeyCode::Char('k') => {
-                            app.selected = app.selected.saturating_sub(1)
+                        KeyCode::Backspace => {
+                            input.pop();
                         }
-                        KeyCode::Char('y') => {
-                            if let Some(reply) = app.confirmation.take() {
-                                let _ = reply.send(true);
-                                app.note("PIN confirmed; waiting for phone acceptance".into());
-                            }
-                        }
-                        KeyCode::Char('n') => {
-                            if let Some(reply) = app.confirmation.take() {
-                                let _ = reply.send(false);
-                            }
-                        }
-                        KeyCode::Char('c') | KeyCode::Esc => cancel.cancel(),
-                        KeyCode::Enter if !app.active => {
-                            if let Some(device) = app.devices.get(app.selected).cloned() {
-                                if app.paths.is_empty() {
-                                    app.note("Add a file with a before sending".into());
-                                    continue;
-                                }
-                                cancel = CancellationToken::new();
-                                app.active = true;
-                                app.pin = None;
-                                app.progress = (0, 0);
-                                task = Some(tokio::spawn(transfer::send(
-                                    device,
-                                    app.paths.clone(),
-                                    args.name.clone(),
-                                    events.clone(),
-                                    cancel.clone(),
-                                )));
-                            }
+                        KeyCode::Char(c) if !c.is_control() && input.len() < 4096 => {
+                            input.push(c);
                         }
                         _ => {}
                     }
+                    continue;
+                }
+                match key.code {
+                    KeyCode::Char('q') => break,
+                    KeyCode::Char('a') if !app.active => app.input = Some(String::new()),
+                    KeyCode::Char('d') if !app.active => {
+                        app.paths.pop();
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        if !app.devices.is_empty() {
+                            app.selected = (app.selected + 1) % app.devices.len();
+                        }
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        app.selected = app.selected.saturating_sub(1)
+                    }
+                    KeyCode::Char('y') => {
+                        if let Some(reply) = app.confirmation.take() {
+                            let _ = reply.send(true);
+                            app.note("PIN confirmed; waiting for phone acceptance".into());
+                        }
+                    }
+                    KeyCode::Char('n') => {
+                        if let Some(reply) = app.confirmation.take() {
+                            let _ = reply.send(false);
+                        }
+                    }
+                    KeyCode::Char('c') | KeyCode::Esc => cancel.cancel(),
+                    KeyCode::Enter if !app.active => {
+                        if let Some(device) = app.devices.get(app.selected).cloned() {
+                            if app.paths.is_empty() {
+                                app.note("Add a file with a before sending".into());
+                                continue;
+                            }
+                            cancel = CancellationToken::new();
+                            app.active = true;
+                            app.pin = None;
+                            app.progress = (0, 0);
+                            task = Some(tokio::spawn(transfer::send(
+                                device,
+                                app.paths.clone(),
+                                args.name.clone(),
+                                events.clone(),
+                                cancel.clone(),
+                            )));
+                        }
+                    }
+                    _ => {}
                 }
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
