@@ -10,7 +10,10 @@
 
 ## Verified locally
 
-- `cargo test`: 11 tests passing (2026-10-27).
+- `cargo test`: 11 tests passing (2026-10-27), plus an opt-in reference test.
+- `python3 scripts/check_reference.py`: passed 16 handshakes against Google
+  UKEY2 Java revision `10fc737aa901e873a3367e7e26b88eb01cd55d69`, with
+  matching PINs and 64 encrypted round trips across four payload sizes.
 - `cargo clippy --all-targets -- -D warnings`: clean.
 - `cargo fmt --check` and `cargo build --release --locked`: successful.
 - Live PTY smoke test at 100×30: receiver/file panels rendered, `a` added a

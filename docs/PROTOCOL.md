@@ -27,3 +27,21 @@ HMAC authenticated before AES-CBC decryption, and sequence numbers start at one.
 LAN-only: both devices must be on the same reachable network. Android must enter
 Quick Share receive mode. BLE wake-up, Wi-Fi Direct, Google contacts, and receiving
 files on the computer are outside the current sender implementation.
+
+## External reference check
+
+`scripts/check_reference.py` builds Google's Java UKEY2 implementation at revision
+`10fc737aa901e873a3367e7e26b88eb01cd55d69` in a temporary directory. It downloads
+pinned, SHA-256 checked test dependencies from Maven Central and removes the
+reference build afterward. Nothing from that build is copied into or linked to
+nby. `tests/reference/Ukey2Peer.java` is only an adapter to the reference API.
+
+The Rust initiator and Google responder perform 16 fresh P-256 handshakes, compare
+four-digit PINs, then exchange four encrypted echoes per session (1, 15, 65,536,
+and 190,003 bytes). Both encryption directions and incrementing sequence numbers
+are exercised. This passed on 2026-10-27. The ordinary tests skip this optional
+check so building nby does not require Java or reference-source downloads.
+
+This verifies UKEY2 and SecureMessage interoperability, not Android's discovery,
+Nearby Connections policy, sharing consent, or file persistence. A physical
+Android acceptance test is still required.

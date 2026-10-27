@@ -116,3 +116,14 @@ which is required to run nby.
 For the remaining device acceptance test, record the phone model, Android / Play
 Services version, discovery result, matching PIN, and hashes of a received text
 file and a multi-chunk binary file. Also test rejection and mid-transfer cancel.
+
+An optional independent interoperability check builds Google's Java UKEY2 peer
+outside the repository and tests nby against it:
+
+```sh
+python3 scripts/check_reference.py
+```
+
+This helper currently requires Linux x86-64, Python 3, Git, JDK 11+, Cargo, and
+network access to GitHub and Maven Central. It verifies matching PINs and encrypted
+messages in both directions; it does not replace a real Android file-transfer test.
