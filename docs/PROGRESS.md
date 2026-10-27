@@ -1,7 +1,7 @@
 # Progress and remaining verification
 
-The goal is active. The user expanded the requirements to include receiving files
-and an in-app file browser; both are now implemented.
+The goal is blocked on Android device verification. Sending, receiving, and the
+in-app file browser are implemented and locally verified.
 
 ## Implemented
 
@@ -51,13 +51,33 @@ Browser navigation, symlink selection, Clippy, and the two-process TUI transfer
 smoke check pass after this change. The latest 10-second discovery scan still
 found no Android receiver, and no ADB or USB device connection is available here.
 
-## Remaining Android verification
+## Completion audit
 
-Physical Android interoperability remains unverified. No reachable phone or ADB
-connection has been available in this sandbox. The earlier device-access blocker
-does not prevent the newly requested receive/browser implementation work.
+| Requirement | Evidence | Result |
+| --- | --- | --- |
+| Ratatui TUI | `src/main.rs`, rendering tests, two-process PTY smoke check | Implemented and locally verified |
+| Send files | `src/transfer.rs`, sender loopback tests, full TUI transfer | Locally verified; Android test missing |
+| Receive files | `src/receive.rs`, actual sender/receiver tests, receiver advertisement test, full TUI transfer | Locally verified; Android test missing |
+| File browser | `src/browser.rs`, navigation/selection/alias tests, keyboard-driven TUI transfer, large-queue measurement | Implemented and locally verified |
+| Independent protocol implementation | `src/protocol/`, public sources in `docs/PROTOCOL.md`, Cargo dependencies | No vendored or linked Nearby implementation |
+| Protocol cryptography | Both roles against Google's separately built Java reference | Verified for UKEY2 and SecureMessage, not full Android sharing |
+| Regular Git checkpoints | Implementation, verification, and browser-performance commits | Satisfied |
 
-For final device acceptance, test both sending and receiving with Quick Share,
-compare PINs and received-file hashes, and check refusal/cancellation. Record the
-phone model and Android / Google Play Services version. See README for setup,
-receive-mode controls, output-directory settings, and transport limitations.
+## Remaining Android verification / blocker
+
+The same absence of an Android test endpoint persisted through three consecutive
+turns after the goal was resumed. Receive mode, the browser, and its performance
+fix were completed during those turns. A fresh 10-second discovery scan exited
+successfully without finding a receiver; no ADB executable or USB device
+connection is available in this sandbox. No handset test result has been supplied.
+There is no remaining local check that can prove actual Android interoperability.
+
+To unblock, make a phone reachable or run nby on the host with an Android device
+on the same Wi-Fi. Test both sending and receiving through Quick Share, compare
+PINs and received-file hashes, and check refusal/cancellation. Record the phone
+model and Android / Google Play Services version. See README for the exact
+receive-mode controls, output directory settings, and transport limitations.
+
+The goal must not be marked complete from loopback or cryptographic-reference
+results alone. Any compatibility differences found on the phone still need to be
+fixed and retested.
