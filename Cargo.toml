@@ -1,0 +1,30 @@
+[package]
+name = "nby"
+version = "0.1.0"
+edition = "2024"
+description = "A terminal Nearby Share sender with an independent protocol implementation"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+aes = "0.8"
+base64 = "0.22"
+cbc = { version = "0.1", features = ["alloc", "block-padding"] }
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
+hkdf = "0.12"
+hmac = "0.12"
+mdns-sd = "0.13"
+mime_guess = "2"
+p256 = { version = "0.13", features = ["ecdh"] }
+prost = "0.13"
+rand = "0.8"
+ratatui = "0.29"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+hex = "0.4"
+tempfile = "3"
