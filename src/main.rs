@@ -259,7 +259,12 @@ async fn main() -> Result<()> {
         loop {
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => break,
-                event = discovery_rx.recv() => if let Some(DiscoveryEvent::Found(d))=event { println!("{}\t{:?}",d.name,d.addresses); },
+                event = discovery_rx.recv() => match event {
+                    Some(DiscoveryEvent::Found(d)) => println!("{}\t{:?}",d.name,d.addresses),
+                    Some(DiscoveryEvent::Removed(_)) => {},
+                    Some(DiscoveryEvent::Error(error)) => anyhow::bail!("{error}"),
+                    None => anyhow::bail!("Discovery stopped unexpectedly"),
+                },
             }
         }
         return Ok(());

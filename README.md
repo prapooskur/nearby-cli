@@ -127,3 +127,14 @@ python3 scripts/check_reference.py
 This helper currently requires Linux x86-64, Python 3, Git, JDK 11+, Cargo, and
 network access to GitHub and Maven Central. It verifies matching PINs and encrypted
 messages in both directions; it does not replace a real Android file-transfer test.
+
+To check actual multicast discovery on your network independently of a phone:
+
+```sh
+cargo test --locked --test discovery_network -- --ignored
+```
+
+This advertises a temporary test receiver, checks its resolved name/address and
+withdrawal, then removes the advertisement. It needs UDP multicast support and
+is skipped by the ordinary offline test suite. Passing on one machine does not
+prove that its Wi-Fi network forwards multicast to an Android device.

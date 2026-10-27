@@ -3,7 +3,7 @@ use base64::{
     Engine,
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
 };
-use mdns_sd::{ServiceDaemon, ServiceEvent};
+use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent};
 use std::net::SocketAddr;
 use tokio::sync::mpsc;
 
@@ -27,9 +27,38 @@ pub struct Discovery {
 impl Discovery {
     pub fn start(events: mpsc::Sender<DiscoveryEvent>) -> Result<Self> {
         let daemon = ServiceDaemon::new()?;
-        let receiver = daemon.browse(SERVICE)?;
+        let channels = (|| Ok::<_, mdns_sd::Error>((daemon.monitor()?, daemon.browse(SERVICE)?)))();
+        let (monitor, receiver) = match channels {
+            Ok(channels) => channels,
+            Err(error) => {
+                let _ = daemon.shutdown();
+                return Err(error.into());
+            }
+        };
         let task = tokio::spawn(async move {
-            while let Ok(event) = receiver.recv_async().await {
+            loop {
+                let event = tokio::select! {
+                    event = receiver.recv_async() => match event {
+                        Ok(event) => event,
+                        Err(_) => {
+                            let _ = events.send(DiscoveryEvent::Error("Discovery stopped unexpectedly".into())).await;
+                            break;
+                        }
+                    },
+                    event = monitor.recv_async() => {
+                        match event {
+                            Ok(DaemonEvent::Error(error)) => {
+                                if events.send(DiscoveryEvent::Error(format!("Discovery error: {error}"))).await.is_err() { break; }
+                            }
+                            Err(_) => {
+                                let _ = events.send(DiscoveryEvent::Error("Discovery monitor stopped unexpectedly".into())).await;
+                                break;
+                            }
+                            _ => {},
+                        }
+                        continue;
+                    }
+                };
                 let event = match event {
                     ServiceEvent::ServiceResolved(info) => {
                         let Some(encoded) = info.get_property_val_str("n") else {
