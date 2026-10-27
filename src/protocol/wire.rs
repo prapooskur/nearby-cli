@@ -231,6 +231,16 @@ pub struct ShareV1 {
 pub struct Introduction {
     #[prost(message, tag = "1", repeated)]
     pub files: Vec<FileMetadata>,
+    // Preserve unsupported attachment families so mixed offers are rejected,
+    // rather than silently accepting only their file subset.
+    #[prost(bytes, tag = "2", repeated)]
+    pub texts: Vec<Vec<u8>>,
+    #[prost(bytes, tag = "4", repeated)]
+    pub credentials: Vec<Vec<u8>>,
+    #[prost(bytes, tag = "5", repeated)]
+    pub apps: Vec<Vec<u8>>,
+    #[prost(bytes, tag = "7", repeated)]
+    pub streams: Vec<Vec<u8>>,
     #[prost(bool, tag = "6")]
     pub start_transfer: bool,
 }

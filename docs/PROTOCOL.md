@@ -1,6 +1,6 @@
 # Protocol implementation notes
 
-The Nearby Share / Quick Share Wi-Fi LAN sender is implemented here. No Nearby,
+The Nearby Share / Quick Share Wi-Fi LAN sender and receiver are implemented here. No Nearby,
 UKEY2, rquickshare, or NearDrop implementation is linked or vendored. Dependencies
 provide general cryptography, protobuf encoding, DNS discovery, and UI primitives.
 The wire subset is handwritten in Rust; unknown protobuf fields remain extensible.
@@ -25,8 +25,7 @@ Directional keys use the D2D and SecureMessage salt hashes. Secure messages are
 HMAC authenticated before AES-CBC decryption, and sequence numbers start at one.
 
 LAN-only: both devices must be on the same reachable network. Android must enter
-Quick Share receive mode. BLE wake-up, Wi-Fi Direct, Google contacts, and receiving
-files on the computer are outside the current sender implementation.
+Quick Share receive mode. BLE wake-up, Wi-Fi Direct, Google contacts, are outside the current Wi-Fi LAN implementation.
 
 ## External reference check
 
@@ -36,8 +35,8 @@ pinned, SHA-256 checked test dependencies from Maven Central and removes the
 reference build afterward. Nothing from that build is copied into or linked to
 nby. `tests/reference/Ukey2Peer.java` is only an adapter to the reference API.
 
-The Rust initiator and Google responder perform 16 fresh P-256 handshakes, compare
-four-digit PINs, then exchange four encrypted echoes per session (1, 15, 65,536,
+The Rust and Google peers perform 16 fresh P-256 handshakes in each role, compare
+four-digit PINs, then exchange four encrypted echoes per session (128 round trips total) (1, 15, 65,536,
 and 190,003 bytes). Both encryption directions and incrementing sequence numbers
 are exercised. This passed on 2026-10-27. The ordinary tests skip this optional
 check so building nby does not require Java or reference-source downloads.
@@ -45,3 +44,17 @@ check so building nby does not require Java or reference-source downloads.
 This verifies UKEY2 and SecureMessage interoperability, not Android's discovery,
 Nearby Connections policy, sharing consent, or file persistence. A physical
 Android acceptance test is still required.
+
+## Receiving and file handling
+
+Receive mode listens on TCP and advertises the public endpoint in mDNS. The
+server-side UKEY2 implementation verifies ClientFinish against the SHA-512
+commitment before deriving ECDH session keys. The shared channel answers
+keep-alives even during continuous file traffic. The TUI shows the sender, PIN,
+file names/sizes and destination before sending ACCEPT.
+
+Only file introductions are accepted. The receiver validates filenames, payload
+IDs, sizes, ordered offsets and final-chunk lengths, and stages data only after
+consent. Completed files are synced and published atomically without replacing
+existing paths. Incomplete staging files are removed on cancellation/failure.
+Completed files remain saved if a later file in the same transfer fails.

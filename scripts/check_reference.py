@@ -72,7 +72,7 @@ def main():
         env = dict(os.environ, NBY_REFERENCE_CLASSPATH=os.pathsep.join((str(classes), str(deps / '*'))))
         run('cargo', 'test', '--locked', '--test', 'reference_interop', '--', '--ignored',
             cwd=ROOT, env=env)
-        print('PASS: 16 Google-reference handshakes, matching PINs, 64 encrypted round trips.', flush=True)
+        print('PASS: 32 Google-reference handshakes (both roles), matching PINs, 128 encrypted round trips.', flush=True)
 
 
 if __name__ == '__main__':

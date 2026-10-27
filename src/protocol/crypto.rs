@@ -255,9 +255,99 @@ impl Direction {
     }
 }
 
+/// Responder half of UKEY2. The committed ClientFinish is checked before ECDH.
+pub struct ServerHandshake {
+    secret: EphemeralSecret,
+    client_init: Vec<u8>,
+    commitment: Vec<u8>,
+    pub init: Vec<u8>,
+}
+impl ServerHandshake {
+    pub fn new(client_raw: &[u8]) -> Result<Self> {
+        let wrapper = Ukey::decode(client_raw)?;
+        ensure!(wrapper.kind == 2, "expected UKEY2 ClientInit");
+        let client = ClientInit::decode(wrapper.data.as_slice())?;
+        ensure!(
+            client.version == 1 && client.random.len() == 32,
+            "invalid UKEY2 version/random"
+        );
+        ensure!(
+            client.next_protocol == "AES_256_CBC-HMAC_SHA256",
+            "unsupported next protocol"
+        );
+        let mut ciphers = std::collections::HashSet::new();
+        ensure!(
+            client.commitments.iter().all(|c| ciphers.insert(c.cipher)),
+            "duplicate handshake cipher"
+        );
+        let commitment = client
+            .commitments
+            .iter()
+            .find(|c| c.cipher == 100)
+            .context("P-256 cipher not offered")?
+            .commitment
+            .clone();
+        ensure!(commitment.len() == 64, "invalid commitment length");
+        let secret = EphemeralSecret::random(&mut OsRng);
+        let init = Ukey {
+            kind: 3,
+            data: ServerInit {
+                version: 1,
+                random: random_bytes(32),
+                cipher: 100,
+                public_key: encode_public_key(&secret.public_key()),
+            }
+            .encode_to_vec(),
+        }
+        .encode_to_vec();
+        Ok(Self {
+            secret,
+            client_init: client_raw.to_vec(),
+            commitment,
+            init,
+        })
+    }
+    pub fn complete(self, finish_raw: &[u8]) -> Result<SessionKeys> {
+        ensure!(
+            Sha512::digest(finish_raw).as_slice() == self.commitment,
+            "UKEY2 commitment mismatch"
+        );
+        let wrapper = Ukey::decode(finish_raw)?;
+        ensure!(wrapper.kind == 4, "expected UKEY2 ClientFinish");
+        let finish = ClientFinish::decode(wrapper.data.as_slice())?;
+        let public = decode_public_key(&finish.public_key)?;
+        let shared = self.secret.diffie_hellman(&public);
+        Ok(SessionKeys::derive(
+            shared.raw_secret_bytes().as_slice(),
+            &self.client_init,
+            &self.init,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn responder_rejects_changed_commitment_and_duplicate_ciphers() {
+        let client = ClientHandshake::new();
+        let server = ServerHandshake::new(&client.init).unwrap();
+        let mut changed = client.finish.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert!(
+            server
+                .complete(&changed)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("commitment")
+        );
+        let mut wrapper = Ukey::decode(client.init.as_slice()).unwrap();
+        let mut init = ClientInit::decode(wrapper.data.as_slice()).unwrap();
+        init.commitments.push(init.commitments[0].clone());
+        wrapper.data = init.encode_to_vec();
+        assert!(ServerHandshake::new(&wrapper.encode_to_vec()).is_err());
+    }
     #[test]
     fn matches_independent_python_openssl_fixture() {
         let lines: Vec<_> = include_str!("../../tests/fixtures/secure_message.txt")

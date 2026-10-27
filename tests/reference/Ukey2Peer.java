@@ -25,10 +25,19 @@ public final class Ukey2Peer {
     }
 
     public static void main(String[] args) throws Exception {
-        Ukey2Handshake handshake = Ukey2Handshake.forResponder(Ukey2Handshake.HandshakeCipher.P256_SHA512);
-        handshake.parseHandshakeMessage(read());
-        write(handshake.getNextHandshakeMessage());
-        handshake.parseHandshakeMessage(read());
+        boolean initiator = args.length > 0 && args[0].equals("initiator");
+        Ukey2Handshake handshake = initiator
+            ? Ukey2Handshake.forInitiator(Ukey2Handshake.HandshakeCipher.P256_SHA512)
+            : Ukey2Handshake.forResponder(Ukey2Handshake.HandshakeCipher.P256_SHA512);
+        if (initiator) {
+            write(handshake.getNextHandshakeMessage());
+            handshake.parseHandshakeMessage(read());
+            write(handshake.getNextHandshakeMessage());
+        } else {
+            handshake.parseHandshakeMessage(read());
+            write(handshake.getNextHandshakeMessage());
+            handshake.parseHandshakeMessage(read());
+        }
         byte[] authentication = handshake.getVerificationString(32);
         int hash = 0, multiplier = 1;
         for (byte b : authentication) {

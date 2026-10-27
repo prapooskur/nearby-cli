@@ -1,102 +1,143 @@
 # nby
 
-A Ratatui terminal app for sending files to Android **Quick Share** (formerly
-Nearby Share) over Wi-Fi LAN. The Nearby protocol, UKEY2 handshake, SecureMessage
-channel, and sharing state machine are implemented in this repository from
-[public research](docs/PROTOCOL.md). No Nearby Share implementation is vendored
-or used as a dependency.
+A Ratatui terminal app for **sending and receiving files** with Android Quick
+Share (formerly Nearby Share) over Wi-Fi LAN. Browse local folders and select
+files inside the TUI, or supply paths on the command line.
 
-**Status:** builds and passes local protocol tests. A physical Android transfer
-has **not yet been verified**. This is an experimental implementation, not a claim
-of compatibility with every Google Play Services or Samsung version.
+Nearby discovery, UKEY2, SecureMessage, and the sharing state machine are
+implemented here from [public research](docs/PROTOCOL.md). No Nearby Share
+implementation is vendored or linked into the application.
 
-## Run
+**Status:** send/receive exchanges pass local TCP tests. Both UKEY2 roles pass
+against Google's independent Java reference. Physical Android transfers have
+**not yet been verified**; this remains an experimental implementation.
 
-Install a current stable Rust toolchain, then:
+## Start
 
-```sh
-cargo run --release -- /path/to/photo.jpg /path/to/document.pdf
-```
-
-Or install the binary:
+With a current stable Rust toolchain:
 
 ```sh
+# Start the TUI, then press b to browse files
+cargo run --release
+
+# Queue files immediately
+cargo run --release -- photo.jpg document.pdf
+
+# Start in receive mode, saving into a chosen directory
+cargo run --release -- --receive --receive-dir ~/Downloads/nby
+
+# Install the standalone command
 cargo install --path . --locked
-nby /path/to/file
 ```
 
-Both devices must be on the same network, with multicast DNS and direct TCP
-communication allowed. Guest networks and Wi-Fi client isolation can prevent
-this. If using a container or sandbox, run the built binary on the host for LAN
-discovery; ordinary port forwarding does not forward multicast DNS.
+Both devices must be on the same network, with UDP 5353 multicast DNS and direct
+TCP communication allowed. Guest Wi-Fi isolation can prevent sharing. When
+working in a container or sandbox, run nby on the host for phone discovery;
+ordinary TCP port forwarding does not forward multicast DNS.
 
-1. On Android, open **Files by Google → Quick Share → Receive**. Keep the receive
+## Send files
+
+1. On Android, open **Files by Google → Quick Share → Receive** and keep that
    screen open. Merely enabling visibility in Settings may not advertise a LAN
    receiver.
-2. Select the phone in nby with ↑/↓ and press Enter.
-3. Compare the four-digit PIN on both devices. Press **y** in nby only if it
-   matches, and accept the transfer on the phone. File contents are held until
-   both confirmations arrive. File names and sizes are sent earlier to populate
-   the phone's consent prompt.
-4. Check the received files on the phone. “Sent” means all payloads and the final
-   disconnect frame were written successfully; this protocol path has no receipt
-   proving that Android persisted the files.
+2. Press **b** (or **a**) in nby to open the file browser. Enter opens folders;
+   Space selects/unselects files. Selections persist when moving between folders.
+   Press Esc when done.
+3. Select the phone with ↑/↓ and press Enter to send the queued files.
+4. Compare the four-digit PIN on both devices. Press **y** in nby only if it
+   matches, and accept on the phone. File contents wait for both confirmations;
+   file names and sizes are sent earlier for the consent prompt.
 
-For Samsung or devices without that receive screen, the public research describes
-opening this URL on the phone to launch Quick Share's QR receive activity:
+“Sent” means all payloads were written successfully. This protocol path has no
+application-level receipt proving Android persisted the files; check the phone.
+
+For Samsung or devices without the Files receive screen, public research
+suggests this URL to launch Quick Share's QR receive activity:
 
 ```text
 https://quickshare.google/qrcode#key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 ```
 
-Set visibility to **Everyone** when using that receive-mode shortcut. nby currently
-supports public receiver names, not hidden QR-only recipients. The shortcut is a
-receive-mode workaround, not a QR-authenticated transfer. If it is unsupported by
-your phone version, use the Files by Google receive screen where available.
+Use **Everyone** visibility with this shortcut. nby supports public receiver
+names, not hidden QR-only recipients. This is a receive-mode workaround, not a
+QR-authenticated transfer, and support depends on the phone version.
+
+## Receive files
+
+Press **r** to switch to receive mode, or start with `--receive`. While receiving,
+nby advertises itself to everyone on the reachable local network. On Android,
+select files, choose **Share → Quick Share**, and select the computer's name.
+
+The TUI shows the sender, incoming filenames and sizes, and PIN. Press **y** to
+accept a matching PIN or **n** to decline. No incoming file is created before
+approval. After completion, nby stays ready for the next transfer. Press **c** to
+cancel the current transfer, **r** while idle to stop receiving, or **q** to quit.
+Send and receive are separate modes; one transfer runs at a time.
+
+Files go into `./received` by default. Override this with `--receive-dir`. Incoming
+files are streamed into private temporary files in that directory. A completed
+file is synced and published without overwriting existing files or following a
+pre-existing destination symlink. Name collisions become `photo (1).jpg`, etc.
+Incomplete temporary files are removed on failure or cancellation; files already
+completed in the same transfer remain saved. Interrupted processes or power loss
+may leave hidden `.nby-*.part` files that can be removed after nby has stopped.
+
+Incoming offers support up to 1,000 files and default to a 10 GiB total limit.
+Use `--max-receive-mib` to adjust that limit. Invalid paths, duplicate payload IDs,
+changed offsets/sizes, premature final chunks, and non-file attachment offers
+are rejected. Incoming filenames must be UTF-8 basenames of at most 240 bytes.
+The size limit is not a reservation of free disk space; storage errors stop the
+transfer and remove the incomplete file.
 
 ## Controls
 
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ or k / j | Select receiver |
-| a | Type a file path to add to the queue |
+| b or a | Open file browser |
 | d | Remove the last queued file |
-| Enter | Send queued files to selected receiver |
-| y / n | Confirm / reject the PIN |
-| c or Esc | Cancel transfer |
+| Enter | Send queued files in send mode |
+| r | Switch between send and receive while idle |
+| y / n | Accept / decline the PIN and transfer |
+| c or Esc | Cancel current transfer |
 | q or Ctrl-C | Quit |
 
-The `a` path field takes a literal path (no shell expansion or surrounding quotes).
-Directories are not recursively sent. Each transfer supports up to 1,000 files,
-subject to the 64 KiB introduction-message limit. Don't modify a file during a
-transfer. Size changes are detected, but same-size edits are not snapshots.
+Inside the file browser:
+
+| Key | Action |
+| --- | --- |
+| ↑ / ↓, j / k, PgUp / PgDn, Home / End | Move through entries |
+| Enter / → / l | Open folder or toggle selected file |
+| Space | Select/unselect a file |
+| Backspace / ← / h | Go to parent folder |
+| . | Show/hide dotfiles |
+| g | Enter a folder path (relative to current folder or absolute) |
+| Esc or q | Close browser, retaining queued files |
+
+The folder path field is literal: no shell expansion or surrounding quotes.
+Directories and special files are not queued. Don't modify source files during a
+transfer: size changes are detected, but same-size edits are not snapshots.
+The outgoing introduction must fit within 64 KiB even when fewer than 1,000 files
+are queued.
+
+## Options and diagnostics
 
 ```sh
-# Customize the name shown on Android
-nby --name 'My laptop' photo.jpg
-
-# Discover for 15 seconds without the TUI; prints names and IP:port endpoints
+nby --name 'My laptop'
+nby --receive --receive-dir ~/Downloads/nby --max-receive-mib 2048
 nby --discover 15
-
-# Bypass multicast when you already know the receiver's advertised TCP port
 nby --connect 192.168.1.42:45678 photo.jpg
+nby --receive --listen 0.0.0.0:44444
 ```
 
-The port is chosen by the phone; it is not a fixed Quick Share port. If nothing
-appears during discovery, first check receive mode, network isolation, and that
-UDP 5353 multicast is available. Direct connection still requires the phone to
-be listening for Nearby connections.
+`--discover` prints receiver names and their current IP:port endpoints without a
+TUI. A phone's listening port is chosen by the phone; it is not fixed. Direct
+connection still requires the phone to be listening for Nearby connections.
+The default receive listener uses an available IPv4 TCP port. A fixed `--listen`
+port can simplify firewall configuration. Receiving requires incoming access to
+that port as well as multicast DNS.
 
-## Scope and validation
-
-Implemented: public mDNS discovery, P-256 UKEY2, PIN verification, AES-256-CBC /
-HMAC-SHA256 SecureMessage, chunked negotiation, multi-file sending, keep-alives,
-rejection handling, timeouts, cancellation, and bounded buffering. Only Wi-Fi LAN
-is offered; requests to upgrade to another medium are declined.
-
-Not implemented: BLE wake-up advertisements, Wi-Fi Direct/hotspot, hidden QR
-recipients, Google contact authentication, resume, and receiving files on the
-computer. Sender and receiver must explicitly accept each transfer.
+## Validation and scope
 
 ```sh
 cargo test --locked
@@ -104,37 +145,33 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-Tests cover malformed frames, bounded reassembly, invalid curve points,
-authentication tampering, replay, independent Python/OpenSSL crypto fixtures,
-TUI rendering, and actual loopback TCP transfers (including empty files,
-fragmented negotiation, rejected PINs, remote rejection, and cancellation).
-The loopback receiver shares wire/crypto primitives with the sender, so it does
-not establish Android interoperability. The independent fixture generator is
-`scripts/crypto_fixture.py`; running it requires Python 3 and OpenSSL, neither of
-which is required to run nby.
+Tests cover browser navigation and selection, TUI rendering in both modes,
+malformed frames, authentication/replay/commitment checks, bounded reassembly,
+keep-alives under continuous traffic, complete TCP transfers, empty files,
+refusal, size limits, non-overwrite saving, cancellation cleanup, and listener
+reuse. The local TCP sender and receiver share primitives and do not establish
+Android interoperability on their own.
 
-For the remaining device acceptance test, record the phone model, Android / Play
-Services version, discovery result, matching PIN, and hashes of a received text
-file and a multi-chunk binary file. Also test rejection and mid-transfer cancel.
-
-An optional independent interoperability check builds Google's Java UKEY2 peer
-outside the repository and tests nby against it:
+Optional checks:
 
 ```sh
+# Google reference: both handshake roles and encrypted messages in both directions
 python3 scripts/check_reference.py
-```
 
-This helper currently requires Linux x86-64, Python 3, Git, JDK 11+, Cargo, and
-network access to GitHub and Maven Central. It verifies matching PINs and encrypted
-messages in both directions; it does not replace a real Android file-transfer test.
-
-To check actual multicast discovery on your network independently of a phone:
-
-```sh
+# Actual multicast advertisements, resolution, and withdrawal
 cargo test --locked --test discovery_network -- --ignored
 ```
 
-This advertises a temporary test receiver, checks its resolved name/address and
-withdrawal, then removes the advertisement. It needs UDP multicast support and
-is skipped by the ordinary offline test suite. Passing on one machine does not
-prove that its Wi-Fi network forwards multicast to an Android device.
+The Google reference helper requires Linux x86-64, Python 3, Git, JDK 11+, Cargo,
+and GitHub/Maven Central access. It builds pinned external test code in a temporary
+directory and removes it afterward. Java is not needed to build or run nby.
+`scripts/crypto_fixture.py` independently regenerates the committed crypto fixture
+using Python's standard library and OpenSSL.
+
+Supported transport is Wi-Fi LAN. BLE wake-up, Wi-Fi Direct/hotspot upgrades,
+hidden QR recipients, Google contact authentication, resume, text/URL/Wi-Fi
+credential attachment types, and directory transfer are not implemented.
+
+The remaining Android acceptance test must exercise **both directions**, verify
+matching PINs and received-file hashes, and check refusal and cancellation.
+Record the phone model and Android / Google Play Services version with the result.

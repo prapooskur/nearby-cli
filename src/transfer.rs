@@ -1,20 +1,20 @@
 use crate::{
     discovery::{Device, endpoint_info},
     protocol::{
-        crypto::{ClientHandshake, Direction, random_bytes},
-        payload::{Assembler, chunk},
+        channel::Channel,
+        crypto::{ClientHandshake, random_bytes},
+        payload::chunk,
         transport::{read_packet, write_packet},
         wire::*,
     },
 };
 use anyhow::{Context, Result, bail, ensure};
-use prost::Message;
 use rand::{Rng, distributions::Alphanumeric};
-use std::{collections::VecDeque, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 use tokio::{
     fs::File,
     io::AsyncReadExt,
-    net::{TcpStream, tcp::OwnedWriteHalf},
+    net::TcpStream,
     sync::{mpsc, oneshot},
     time::{Instant, timeout},
 };
@@ -22,6 +22,18 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Debug)]
 pub enum TransferEvent {
+    Receiving {
+        cancel: CancellationToken,
+    },
+    Incoming {
+        sender: String,
+        pin: String,
+        files: Vec<(String, u64)>,
+        directory: PathBuf,
+        reply: oneshot::Sender<bool>,
+    },
+    Saved(PathBuf),
+    Received(Vec<PathBuf>),
     Status(String),
     Verify {
         pin: String,
@@ -219,6 +231,7 @@ async fn run(
             introduction: Some(Introduction {
                 files: attachments.iter().map(|a| a.meta.clone()).collect(),
                 start_transfer: true,
+                ..Default::default()
             }),
             ..Default::default()
         })
@@ -308,206 +321,11 @@ async fn run(
             ))
             .await?;
     }
-    channel.drain().await?;
-    // Legacy Nearby Share has no application-level persisted-file receipt. Ordered TCP
-    // delivers the file chunks before this final disconnection frame.
-    channel
-        .send(OfflineV1 {
-            kind: 6,
-            disconnection: Some(Disconnect::default()),
-            ..Default::default()
-        })
-        .await?;
+    // All file chunks have been written; an orderly peer disconnect is now normal.
+    channel.finish_sending().await?;
     let _ = events
         .send(TransferEvent::Progress { sent: total, total })
         .await;
     Ok(())
 }
-pub fn offline(v1: OfflineV1) -> Vec<u8> {
-    Offline {
-        version: 1,
-        v1: Some(v1),
-    }
-    .encode_to_vec()
-}
-pub fn parse_offline(bytes: &[u8]) -> Result<OfflineV1> {
-    let frame = Offline::decode(bytes)?;
-    ensure!(frame.version == 1, "unsupported OfflineFrame version");
-    frame.v1.context("missing OfflineFrame v1")
-}
-struct Channel {
-    writer: OwnedWriteHalf,
-    send_key: Direction,
-    incoming: mpsc::Receiver<Result<OfflineV1>>,
-    reader: tokio::task::JoinHandle<()>,
-    assembler: Assembler,
-    shares: VecDeque<ShareV1>,
-    last_keep_alive: Instant,
-    last_received: Instant,
-}
-impl Drop for Channel {
-    fn drop(&mut self) {
-        self.reader.abort();
-    }
-}
-impl Channel {
-    fn new(socket: TcpStream, send_key: Direction, mut receive_key: Direction) -> Self {
-        let (mut reader, writer) = socket.into_split();
-        let (tx, incoming) = mpsc::channel(16);
-        // Dedicated reader preserves partial TCP packets when UI/timer futures are cancelled.
-        let reader = tokio::spawn(async move {
-            loop {
-                let result = async {
-                    let packet = read_packet(&mut reader).await?;
-                    parse_offline(&receive_key.open(&packet)?)
-                }
-                .await;
-                let failed = result.is_err();
-                if tx.send(result).await.is_err() || failed {
-                    break;
-                }
-            }
-        });
-        Self {
-            writer,
-            send_key,
-            incoming,
-            reader,
-            assembler: Assembler::default(),
-            shares: VecDeque::new(),
-            last_keep_alive: Instant::now(),
-            last_received: Instant::now(),
-        }
-    }
-    async fn send(&mut self, frame: OfflineV1) -> Result<()> {
-        write_packet(&mut self.writer, &self.send_key.seal(&offline(frame))?).await?;
-        Ok(())
-    }
-    async fn share(&mut self, v1: ShareV1) -> Result<()> {
-        let data = Share {
-            version: 1,
-            v1: Some(v1),
-        }
-        .encode_to_vec();
-        ensure!(
-            data.len() <= 65536,
-            "introduction exceeds negotiation payload limit"
-        );
-        let (id, len) = (rand::random(), data.len() as i64);
-        self.send(chunk(id, 1, len, 0, data, false)).await?;
-        self.send(chunk(id, 1, len, len, vec![], true)).await
-    }
-    async fn handle(&mut self, frame: OfflineV1) -> Result<()> {
-        self.last_received = Instant::now();
-        match frame.kind {
-            3 => {
-                let p = frame.payload.context("missing payload")?;
-                match p.packet_type {
-                    1 => {
-                        if let Some(bytes) = self.assembler.push(p)? {
-                            let share = Share::decode(bytes.as_slice())?;
-                            ensure!(share.version == 1, "unsupported share version");
-                            let v1 = share.v1.context("missing sharing frame")?;
-                            ensure!(v1.kind != 6, "Phone cancelled the transfer");
-                            ensure!(self.shares.len() < 8, "too many sharing messages");
-                            self.shares.push_back(v1);
-                        }
-                    }
-                    2 => {
-                        let c = p.control.context("missing payload control")?;
-                        ensure!(
-                            c.event == 3,
-                            "Phone cancelled or failed payload (event {})",
-                            c.event
-                        );
-                    }
-                    3 => {} // transport receipt, not a persisted-file receipt
-                    _ => bail!("unsupported payload packet type"),
-                }
-            }
-            5 => {
-                let keep = frame.keep_alive.context("missing keep-alive")?;
-                if !keep.ack {
-                    self.send(OfflineV1 {
-                        kind: 5,
-                        keep_alive: Some(KeepAlive {
-                            ack: true,
-                            seq_num: keep.seq_num,
-                        }),
-                        ..Default::default()
-                    })
-                    .await?;
-                }
-            }
-            4 => {
-                // Remain on the established Wi-Fi LAN connection.
-                let upgrade = frame.upgrade.context("missing bandwidth negotiation")?;
-                if upgrade.event == 1 {
-                    self.send(OfflineV1 {
-                        kind: 4,
-                        upgrade: Some(Upgrade {
-                            event: 5,
-                            path: upgrade.path,
-                        }),
-                        ..Default::default()
-                    })
-                    .await?;
-                }
-            }
-            6 => bail!("Phone disconnected"),
-            _ => bail!("unexpected connection frame {}", frame.kind),
-        }
-        Ok(())
-    }
-    async fn keep_alive(&mut self) -> Result<()> {
-        ensure!(
-            self.last_received.elapsed() < Duration::from_secs(30),
-            "Phone stopped responding"
-        );
-        if self.last_keep_alive.elapsed() >= Duration::from_secs(8) {
-            self.send(OfflineV1 {
-                kind: 5,
-                keep_alive: Some(KeepAlive::default()),
-                ..Default::default()
-            })
-            .await?;
-            self.last_keep_alive = Instant::now();
-        }
-        Ok(())
-    }
-    async fn pump_once(&mut self, deadline: Instant) -> Result<()> {
-        ensure!(Instant::now() < deadline, "Transfer acceptance timed out");
-        tokio::select! {
-            result = self.incoming.recv() => self.handle(result.context("connection reader stopped")??).await?,
-            _ = tokio::time::sleep(Duration::from_secs(1)) => self.keep_alive().await?,
-        }
-        Ok(())
-    }
-    async fn next_share(&mut self, deadline: Instant) -> Result<ShareV1> {
-        loop {
-            if let Some(frame) = self.shares.pop_front() {
-                return Ok(frame);
-            }
-            self.pump_once(deadline).await?;
-        }
-    }
-    async fn expect_share(&mut self, kind: i32, wait: Duration) -> Result<ShareV1> {
-        let frame = self.next_share(Instant::now() + wait).await?;
-        ensure!(
-            frame.kind == kind,
-            "expected sharing frame {kind}, got {}",
-            frame.kind
-        );
-        Ok(frame)
-    }
-    async fn drain(&mut self) -> Result<()> {
-        while let Ok(frame) = self.incoming.try_recv() {
-            self.handle(frame?).await?;
-        }
-        ensure!(
-            self.shares.is_empty(),
-            "unexpected sharing message during transfer"
-        );
-        self.keep_alive().await
-    }
-}
+pub use crate::protocol::channel::{offline, parse_offline};

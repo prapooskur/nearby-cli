@@ -24,7 +24,7 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 zeroize = { version = "1", features = ["derive"] }
+tempfile = "3"
 
 [dev-dependencies]
 hex = "0.4"
-tempfile = "3"
