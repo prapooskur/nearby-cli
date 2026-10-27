@@ -23,7 +23,8 @@ and an in-app file browser; both are now implemented.
 - Google's separate Java reference passed 32 handshakes (16 per nby role),
   matching PINs and 128 encrypted round trips. No reference implementation is
   included in the application; the test build is external and temporary.
-- 22 ordinary tests pass; formatting and Clippy checks are clean.
+- The ordinary tests, formatting, and Clippy checks pass. The browser tests
+  were rechecked after optimizing selection matching, including alias handling.
 - `cargo build --release --locked` succeeds with both send and receive support.
 - Both opt-in multicast tests pass, including the actual receiver's advertised
   listening address/port and withdrawal when stopped.
@@ -32,6 +33,23 @@ and an in-app file browser; both are now implemented.
   an empty file, switched receive mode off, and exited with terminal state
   restored. Received SHA-256:
   `24f3f2e0bf47470289ac064dc164ccef75499bd0301f4a7c0865a50ba133bab9`.
+
+## Browser responsiveness
+
+The previous redraw path resolved every queued pathname for every directory
+entry. With 1,000 entries and 1,000 queued files, a release-build measurement took
+1.7509 seconds for selection matching alone. Matching now builds one canonical
+path set, then caches the resulting selection flags outside drawing/scrolling.
+The same fixture took 6.74 milliseconds to refresh; redraws do no path lookups.
+Reproduce the current measurement with:
+
+```sh
+cargo run --locked --release --example browser_measure
+```
+
+Browser navigation, symlink selection, Clippy, and the two-process TUI transfer
+smoke check pass after this change. The latest 10-second discovery scan still
+found no Android receiver, and no ADB or USB device connection is available here.
 
 ## Remaining Android verification
 

@@ -74,6 +74,7 @@ impl Drop for Screen {
 }
 struct Picker {
     browser: Browser,
+    selection: Vec<bool>,
     state: ListState,
     location: Option<String>,
 }
@@ -200,8 +201,10 @@ impl App {
     fn open_browser(&mut self) {
         match Browser::open(&self.browser_directory) {
             Ok(browser) => {
+                let selection = browser.selection_flags(&self.paths);
                 self.picker = Some(Picker {
                     browser,
+                    selection,
                     state: ListState::default(),
                     location: None,
                 })
@@ -286,6 +289,16 @@ impl App {
                 _ => Ok(()),
             }
         };
+        if matches!(
+            key,
+            KeyCode::Enter
+                | KeyCode::Right
+                | KeyCode::Left
+                | KeyCode::Backspace
+                | KeyCode::Char(' ' | '.' | 'h' | 'l')
+        ) {
+            picker.selection = picker.browser.selection_flags(&self.paths);
+        }
         if let Err(error) = result {
             self.note(format!("{error:#}"));
         }
@@ -450,10 +463,11 @@ fn draw(frame: &mut ratatui::Frame, app: &mut App) {
             .browser
             .entries
             .iter()
-            .map(|entry| {
+            .zip(&picker.selection)
+            .map(|(entry, selected)| {
                 let mark = if entry.directory {
                     "DIR"
-                } else if Browser::queued(&entry.path, &app.paths) {
+                } else if *selected {
                     "[x]"
                 } else {
                     "[ ]"
@@ -754,6 +768,7 @@ mod tests {
         app.open_browser();
         app.browser_key(KeyCode::Char(' '));
         assert_eq!(app.paths, vec![path]);
+        assert_eq!(app.picker.as_ref().unwrap().selection, [true]);
         assert!(!app.active);
         app.browser_key(KeyCode::Esc);
         assert!(app.picker.is_none());

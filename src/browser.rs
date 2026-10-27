@@ -1,6 +1,9 @@
 //! Filesystem navigation for the TUI picker. Queue selections survive directory changes.
 use anyhow::{Context, Result, ensure};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -112,19 +115,57 @@ impl Browser {
         }
         Ok(())
     }
-    pub fn queued(path: &Path, queue: &[PathBuf]) -> bool {
-        // Queue paths from this browser are canonical; CLI paths may be relative.
-        let Ok(path) = path.canonicalize() else {
-            return false;
-        };
-        queue
+    /// Resolve each path once when the listing or queue changes. The TUI caches
+    /// these flags so drawing and scrolling never perform filesystem lookups.
+    pub fn selection_flags(&self, queue: &[PathBuf]) -> Vec<bool> {
+        let selected: HashSet<_> = queue.iter().filter_map(|p| p.canonicalize().ok()).collect();
+        self.entries
             .iter()
-            .any(|p| p == &path || p.canonicalize().ok().as_ref() == Some(&path))
+            .map(|entry| {
+                !entry.directory
+                    && entry
+                        .path
+                        .canonicalize()
+                        .is_ok_and(|path| selected.contains(&path))
+            })
+            .collect()
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn selection_flags_match_aliases_without_duplicate_queue_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("original");
+        std::fs::write(&file, b"data").unwrap();
+        std::fs::write(root.path().join("unselected"), []).unwrap();
+        std::os::unix::fs::symlink(&file, root.path().join("alias")).unwrap();
+        let mut browser = Browser::open(root.path()).unwrap();
+        let mut queue = vec![root.path().join("./original")];
+        let marked: Vec<_> = browser
+            .entries
+            .iter()
+            .zip(browser.selection_flags(&queue))
+            .filter(|(_, selected)| *selected)
+            .map(|(entry, _)| entry.name.as_str())
+            .collect();
+        assert_eq!(marked, ["alias", "original"]);
+        browser.selected = browser
+            .entries
+            .iter()
+            .position(|e| e.name == "alias")
+            .unwrap();
+        browser.toggle_selected(&mut queue).unwrap();
+        assert!(queue.is_empty());
+        assert!(
+            browser
+                .selection_flags(&queue)
+                .iter()
+                .all(|selected| !selected)
+        );
+    }
     #[test]
     fn navigates_and_retains_multifile_selection() {
         let root = tempfile::tempdir().unwrap();
