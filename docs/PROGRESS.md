@@ -23,8 +23,15 @@ and an in-app file browser; both are now implemented.
 - Google's separate Java reference passed 32 handshakes (16 per nby role),
   matching PINs and 128 encrypted round trips. No reference implementation is
   included in the application; the test build is external and temporary.
-- Earlier multicast and terminal smoke tests passed for send mode. Receive-mode
-  advertisement and live browser checks are being updated for this milestone.
+- 22 ordinary tests pass; formatting and Clippy checks are clean.
+- `cargo build --release --locked` succeeds with both send and receive support.
+- Both opt-in multicast tests pass, including the actual receiver's advertised
+  listening address/port and withdrawal when stopped.
+- `scripts/check_tui.py` passed: two live PTYs selected two files in the browser,
+  compared displayed PINs, accepted at both ends, transferred 190,003 bytes plus
+  an empty file, switched receive mode off, and exited with terminal state
+  restored. Received SHA-256:
+  `24f3f2e0bf47470289ac064dc164ccef75499bd0301f4a7c0865a50ba133bab9`.
 
 ## Remaining Android verification
 

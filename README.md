@@ -160,6 +160,10 @@ python3 scripts/check_reference.py
 
 # Actual multicast advertisements, resolution, and withdrawal
 cargo test --locked --test discovery_network -- --ignored
+
+# Two actual TUIs: browser selection, PIN approval, received bytes, clean exit
+cargo build --locked
+python3 scripts/check_tui.py
 ```
 
 The Google reference helper requires Linux x86-64, Python 3, Git, JDK 11+, Cargo,

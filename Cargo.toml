@@ -2,7 +2,7 @@
 name = "nby"
 version = "0.1.0"
 edition = "2024"
-description = "A terminal Nearby Share sender with an independent protocol implementation"
+description = "A terminal Nearby Share sender and receiver with an independent protocol implementation"
 license = "MIT"
 
 [dependencies]

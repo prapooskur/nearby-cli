@@ -1,7 +1,7 @@
 # Protocol implementation notes
 
-The Nearby Share / Quick Share Wi-Fi LAN sender and receiver are implemented here. No Nearby,
-UKEY2, rquickshare, or NearDrop implementation is linked or vendored. Dependencies
+The Nearby Share / Quick Share Wi-Fi LAN sender and receiver are implemented here.
+No Nearby, UKEY2, rquickshare, or NearDrop implementation is linked or vendored. Dependencies
 provide general cryptography, protobuf encoding, DNS discovery, and UI primitives.
 The wire subset is handwritten in Rust; unknown protobuf fields remain extensible.
 
@@ -24,8 +24,9 @@ SHA-256 hashed before HKDF-SHA256; the handshake transcript excludes TCP prefixe
 Directional keys use the D2D and SecureMessage salt hashes. Secure messages are
 HMAC authenticated before AES-CBC decryption, and sequence numbers start at one.
 
-LAN-only: both devices must be on the same reachable network. Android must enter
-Quick Share receive mode. BLE wake-up, Wi-Fi Direct, Google contacts, are outside the current Wi-Fi LAN implementation.
+LAN-only: both devices must be on the same reachable network. When sending to
+Android, the phone must enter Quick Share receive mode. BLE wake-up, Wi-Fi Direct,
+and Google contacts are outside the current Wi-Fi LAN implementation.
 
 ## External reference check
 
@@ -36,8 +37,8 @@ reference build afterward. Nothing from that build is copied into or linked to
 nby. `tests/reference/Ukey2Peer.java` is only an adapter to the reference API.
 
 The Rust and Google peers perform 16 fresh P-256 handshakes in each role, compare
-four-digit PINs, then exchange four encrypted echoes per session (128 round trips total) (1, 15, 65,536,
-and 190,003 bytes). Both encryption directions and incrementing sequence numbers
+four-digit PINs, then exchange four encrypted echoes per session (1, 15, 65,536,
+and 190,003 bytes), for 128 round trips total. Both encryption directions and incrementing sequence numbers
 are exercised. This passed on 2026-10-27. The ordinary tests skip this optional
 check so building nby does not require Java or reference-source downloads.
 

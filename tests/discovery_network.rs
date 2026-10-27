@@ -82,3 +82,50 @@ async fn discovers_and_removes_a_nearby_advertisement() -> Result<()> {
     .context("withdrawn advertisement was not removed")??;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires working multicast; run cargo test --test discovery_network -- --ignored"]
+async fn actual_receiver_advertises_and_withdraws_its_listening_port() -> Result<()> {
+    use nby::receive::{ReceiveConfig, Receiver};
+    let directory = tempfile::tempdir()?;
+    let name = format!("nby receiver test {}", rand::random::<u32>());
+    let mut receiver =
+        Receiver::bind(ReceiveConfig::new(name.clone(), directory.path().into())).await?;
+    let port = receiver.local_addr()?.port();
+    let (events, mut stream) = mpsc::channel(16);
+    let _discovery = Discovery::start(events)?;
+    receiver.advertise()?;
+    let found = timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(DiscoveryEvent::Found(device)) = stream.recv().await
+                && device.name == name
+            {
+                return device;
+            }
+        }
+    })
+    .await
+    .context("receiver advertisement was not discovered")?;
+    ensure!(
+        found
+            .addresses
+            .iter()
+            .all(|a| a.is_ipv4() && a.port() == port),
+        "receiver advertised an address family or port it does not listen on"
+    );
+    let connection = tokio::net::TcpStream::connect(found.addresses[0]).await?;
+    drop(connection);
+    drop(receiver);
+    timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(DiscoveryEvent::Removed(id)) = stream.recv().await
+                && id == found.id
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .context("receiver advertisement remained after stop")?;
+    Ok(())
+}
