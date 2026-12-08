@@ -10,6 +10,7 @@ use nby::{
     discovery::{Device, Discovery, DiscoveryEvent, display_text},
     receive::{ReceiveConfig, Receiver},
     transfer::{self, TransferEvent},
+    wakeup::Wakeup,
 };
 use ratatui::{
     Terminal,
@@ -44,6 +45,9 @@ struct Args {
     /// Print discovered receivers without opening the TUI
     #[arg(long, value_name = "SECONDS", conflicts_with = "receive")]
     discover: Option<u64>,
+    /// Disable the Bluetooth wake-up advertisement; use explicit Receive on Android
+    #[arg(long)]
+    no_ble: bool,
     /// Start in receive mode (r switches modes in the TUI)
     #[arg(long)]
     receive: bool,
@@ -137,7 +141,7 @@ impl App {
                 self.devices.retain(|d| d.id != id);
                 self.selected = self.selected.min(self.devices.len().saturating_sub(1));
             }
-            DiscoveryEvent::Error(error) => self.note(error),
+            DiscoveryEvent::Error(error) | DiscoveryEvent::Notice(error) => self.note(error),
         }
     }
     fn transfer(&mut self, event: TransferEvent) {
@@ -335,7 +339,7 @@ fn draw(frame: &mut ratatui::Frame, app: &mut App) {
     if app.receiving {
         frame.render_widget(Paragraph::new(format!("On Android: select files → Share → Quick Share → choose this computer.\n\nSave to: {}\n\nCompare the PIN before accepting. c cancels this transfer; r stops receiving when idle.",display_text(&app.directory.display().to_string()))).wrap(Wrap{trim:false}).block(Block::bordered().title(" Receive ")),cols[0]);
     } else if app.devices.is_empty() {
-        frame.render_widget(Paragraph::new("Looking for phones…\n\nOn Android, open Files by Google → Quick Share → Receive. Keep both devices on the same Wi-Fi.\n\nPress b to browse and queue files.").wrap(Wrap{trim:false}).block(Block::bordered().title(" Receivers ")),cols[0]);
+        frame.render_widget(Paragraph::new("Looking for phones…\n\nKeep Wi-Fi and Bluetooth enabled on both devices and unlock the phone. nby sends a Bluetooth wake-up while searching.\n\nIf the phone stays hidden, open Files by Google → Quick Share → Receive. Everyone visibility alone may not advertise it.\n\nPress b to browse and queue files.").wrap(Wrap{trim:false}).block(Block::bordered().title(" Receivers ")),cols[0]);
     } else {
         let items: Vec<_> = app
             .devices
@@ -438,7 +442,7 @@ fn draw(frame: &mut ratatui::Frame, app: &mut App) {
         bottom[0],
     );
     frame.render_widget(
-        Paragraph::new("b browse · Enter send · r mode · c cancel · q quit")
+        Paragraph::new("b browse · Enter send · s rescan · r mode · c cancel · q quit")
             .block(Block::bordered()),
         bottom[1],
     );
@@ -570,20 +574,34 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     nby::discovery::endpoint_info(&args.name)?;
     let (discovery_tx, mut discovery_rx) = mpsc::channel(64);
-    let discovery = Discovery::start(discovery_tx);
+    let discovery = Discovery::start(discovery_tx.clone());
+    let mut wakeup = if !args.receive && !args.no_ble {
+        Some(Wakeup::start(discovery_tx.clone()))
+    } else {
+        None
+    };
     if let Some(seconds) = args.discover {
         let _discovery = discovery?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds);
+        let mut found = std::collections::HashSet::new();
         loop {
             tokio::select! {
                 _=tokio::time::sleep_until(deadline)=>break,
                 event=discovery_rx.recv()=>match event{
-                    Some(DiscoveryEvent::Found(d))=>println!("{}\t{:?}",d.name,d.addresses),
+                    Some(DiscoveryEvent::Found(d))=>{found.insert(d.id.clone());println!("{}\t{:?}",d.name,d.addresses);},
                     Some(DiscoveryEvent::Removed(_))=>{},
+                    Some(DiscoveryEvent::Notice(message))=>eprintln!("{}", display_text(&message)),
                     Some(DiscoveryEvent::Error(e))=>anyhow::bail!("{e}"),None=>anyhow::bail!("Discovery stopped unexpectedly"),
                 }
             }
         }
+        if let Some(wakeup) = wakeup.take() {
+            wakeup.stop().await;
+        }
+        eprintln!(
+            "Discovery finished: {} target(s) found in {seconds}s",
+            found.len()
+        );
         return Ok(());
     }
     ensure!(
@@ -676,6 +694,11 @@ async fn main() -> Result<()> {
                         }
                     }
                     KeyCode::Char('c') | KeyCode::Esc => app.cancel.cancel(),
+                    KeyCode::Char('s') if !app.active && !app.receiving => {
+                        if let Some(active) = wakeup.take() { active.stop().await; }
+                        app.note("Searching again — unlock the phone; enable Wi-Fi, Bluetooth and Quick Share".into());
+                        if !args.no_ble { wakeup = Some(Wakeup::start(discovery_tx.clone())); }
+                    }
                     KeyCode::Char('r') if !app.active => {
                         if let Some(old) = service.take() {
                             old.stop.cancel();
@@ -686,9 +709,17 @@ async fn main() -> Result<()> {
                             app.receiving = false;
                             app.pin = None;
                             app.note("Send mode — b browse files · Enter send".into());
+                            if !args.no_ble {
+                                wakeup = Some(Wakeup::start(discovery_tx.clone()));
+                            }
                         } else {
                             match start_receiving(&mut app, &args, events.clone()).await {
-                                Ok(s) => service = Some(s),
+                                Ok(s) => {
+                                    service = Some(s);
+                                    if let Some(active) = wakeup.take() {
+                                        active.stop().await;
+                                    }
+                                }
                                 Err(e) => app.note(format!("Could not start receiver: {e:#}")),
                             }
                         }
@@ -727,6 +758,10 @@ async fn main() -> Result<()> {
     }
     .await;
     app.cancel.cancel();
+    drop(discovery_rx);
+    if let Some(active) = wakeup.take() {
+        active.stop().await;
+    }
     drop(receiver);
     if let Some(service) = service {
         service.stop.cancel();

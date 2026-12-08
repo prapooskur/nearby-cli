@@ -1,1 +1,4 @@
 /target
+
+# Default destination for user-received files
+/received/

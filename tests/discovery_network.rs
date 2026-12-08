@@ -32,6 +32,8 @@ async fn discovers_and_removes_a_nearby_advertisement() -> Result<()> {
     let mut instance = vec![0x23];
     instance.extend(&endpoint);
     instance.extend([0xfc, 0x9f, 0x5e, 0, 0]);
+    // Android versions may append endpoint metadata after the standard header.
+    instance.extend([1, 2, 3]);
     let instance = URL_SAFE_NO_PAD.encode(instance);
     let properties = [(
         "n",
